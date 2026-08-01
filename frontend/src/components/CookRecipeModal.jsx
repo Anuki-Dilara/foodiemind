@@ -1,48 +1,110 @@
 import { useState, useEffect } from 'react';
 import CuteButton from './CuteButton';
 import API from '../utils/api';
+import { checkIngredientAvailability, calculateRemainingQuantity, normalizeIngredientName, convertIngredientToGrams } from '../utils/unitConversion.js';
 
-export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm }) {
+export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm, onCookingComplete }) {
   const [loading, setLoading] = useState(false);
   const [inventory, setInventory] = useState([]);
+  const [error, setError] = useState(null);
+  const [ingredientStatuses, setIngredientStatuses] = useState([]);
 
   useEffect(() => {
     if (isOpen) {
+      setError(null);
       API.get('/inventory')
         .then((res) => setInventory(res.data.items || []))
         .catch(() => setInventory([]));
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen && recipe?.ingredients && inventory.length > 0) {
+      const statuses = recipe.ingredients.map(ingredient => {
+        const matchingItem = inventory.find(item => {
+          const ingName = normalizeIngredientName(ingredient.name);
+          const invName = normalizeIngredientName(item.name);
+          return ingName === invName || invName.includes(ingName) || ingName.includes(invName);
+        });
+        
+        const status = checkIngredientAvailability(ingredient, matchingItem);
+        return {
+          ingredient,
+          status,
+          matchingItem
+        };
+      });
+      setIngredientStatuses(statuses);
+    }
+  }, [isOpen, recipe, inventory]);
+
   if (!isOpen || !recipe) return null;
 
   const handleCook = async () => {
     setLoading(true);
+    setError(null);
     try {
-      await onConfirm(recipe);
+      const response = await onConfirm(recipe);
+      if (onCookingComplete) {
+        onCookingComplete();
+      }
       onClose();
+    } catch (e) {
+      setError(e.response?.data?.message || e.response?.data?.errors?.join(', ') || 'Failed to start cooking');
     } finally {
       setLoading(false);
     }
   };
 
-  const checkIngredientAvailability = (ingredientName) => {
-    const lowerIngName = ingredientName.toLowerCase();
-    return inventory.some((item) => 
-      item.name.toLowerCase() === lowerIngName && item.quantity > 0
-    );
+  const canStartCooking = () => {
+    return ingredientStatuses.every(s => s.status.available);
   };
 
-  const getIngredientStatus = (ingredientName) => {
-    const lowerIngName = ingredientName.toLowerCase();
-    const matchingItem = inventory.find((item) => 
-      item.name.toLowerCase() === lowerIngName
-    );
-    
-    if (matchingItem && matchingItem.quantity > 0) {
-      return { available: true, item: matchingItem };
-    }
-    return { available: false, item: null };
+  const getCookingBlockers = () => {
+    const blockers = ingredientStatuses
+      .filter(s => !s.status.available)
+      .map(s => {
+        if (s.status.reason === 'missing') {
+          return `${s.ingredient.name} is missing`;
+        } else if (s.status.reason === 'unit_mismatch') {
+          return `${s.ingredient.name} uses incompatible units`;
+        } else if (s.status.reason === 'insufficient') {
+          return `${s.ingredient.name} is insufficient`;
+        }
+        return `${s.ingredient.name} is not available`;
+      });
+    return blockers;
+  };
+
+  const getInventoryUsage = () => {
+    return ingredientStatuses
+      .filter(s => s.status.available)
+      .map(s => {
+        const remaining = calculateRemainingQuantity(
+          s.matchingItem.quantity,
+          s.matchingItem.unit,
+          s.ingredient.quantity,
+          s.ingredient.unit,
+          s.ingredient.name
+        );
+        
+        // Calculate converted amount for display when useful
+        let convertedAmount = null;
+        try {
+          const requiredGrams = convertIngredientToGrams(s.ingredient.quantity, s.ingredient.unit, s.ingredient.name);
+          convertedAmount = `${Math.round(requiredGrams)} g`;
+        } catch (e) {
+          // No conversion available
+        }
+        
+        return {
+          name: s.ingredient.name,
+          required: `${s.ingredient.quantity} ${s.ingredient.unit}`,
+          converted: convertedAmount,
+          remaining: `${remaining.quantity} ${remaining.unit}`,
+          original: `${s.matchingItem.quantity} ${s.matchingItem.unit}`
+        };
+      });
   };
 
   const getAllergyWarnings = () => {
@@ -141,38 +203,35 @@ export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm }) 
               🛒 Ingredients
             </h3>
             <div className="bg-cream rounded-xl p-4 space-y-2">
-              {recipe.ingredients?.map((ing, i) => {
-                const status = getIngredientStatus(ing.name);
-                return (
-                  <div 
-                    key={i} 
-                    className="flex items-center justify-between p-3 bg-white rounded-lg border-2 transition-all"
-                    style={{ 
-                      borderColor: status.available ? '#6BCB77' : '#FF6B6B',
-                      backgroundColor: status.available ? 'rgba(107, 203, 119, 0.05)' : 'rgba(255, 107, 107, 0.05)'
-                    }}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="text-lg">
-                        {status.available ? '✅' : '❌'}
-                      </span>
-                      <div>
-                        <p className="font-semibold text-charcoal text-sm">{ing.name}</p>
-                        <p className="text-xs text-charcoal/60">{ing.quantity} {ing.unit}</p>
-                      </div>
-                    </div>
-                    <span 
-                      className={`text-xs font-bold px-2 py-1 rounded-full ${
-                        status.available 
-                          ? 'bg-success/20 text-success' 
-                          : 'bg-danger/20 text-danger'
-                      }`}
-                    >
-                      {status.available ? 'Available' : 'Missing'}
+              {ingredientStatuses.map((s, i) => (
+                <div 
+                  key={i} 
+                  className="flex items-center justify-between p-3 bg-white rounded-lg border-2 transition-all"
+                  style={{ 
+                    borderColor: s.status.available ? '#6BCB77' : '#FF6B6B',
+                    backgroundColor: s.status.available ? 'rgba(107, 203, 119, 0.05)' : 'rgba(255, 107, 107, 0.05)'
+                  }}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="text-lg">
+                      {s.status.available ? '✅' : '❌'}
                     </span>
+                    <div>
+                      <p className="font-semibold text-charcoal text-sm">{s.ingredient.name}</p>
+                      <p className="text-xs text-charcoal/60">{s.ingredient.quantity} {s.ingredient.unit}</p>
+                    </div>
                   </div>
-                );
-              })}
+                  <span 
+                    className={`text-xs font-bold px-2 py-1 rounded-full ${
+                      s.status.available 
+                        ? 'bg-success/20 text-success' 
+                        : 'bg-danger/20 text-danger'
+                    }`}
+                  >
+                    {s.status.available ? 'Available' : s.status.reason === 'unit_mismatch' ? 'Unit Mismatch' : 'Missing'}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -222,12 +281,52 @@ export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm }) 
           <div className="mb-6">
             <div className="bg-info/10 rounded-xl p-4 border-2 border-info/30">
               <p className="text-info font-semibold text-sm mb-2">💡 Inventory Usage</p>
-              <p className="text-charcoal/70 text-xs">
-                This recipe will consume ingredients from your pantry. 
-                Items that run out will be automatically added to your shopping list.
-              </p>
+              {getInventoryUsage().length > 0 ? (
+                <div className="space-y-2">
+                  {getInventoryUsage().map((usage, i) => (
+                    <div key={i} className="flex items-center justify-between text-xs">
+                      <div className="text-charcoal/70">
+                        {usage.name}: {usage.required}
+                        {usage.converted && (
+                          <span className="text-charcoal/50 ml-1">— uses {usage.converted} from inventory</span>
+                        )}
+                      </div>
+                      <span className="text-charcoal font-medium">
+                        {usage.original} → {usage.remaining}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-charcoal/70 text-xs">
+                  This recipe will consume ingredients from your pantry. 
+                  Items that run out will be automatically added to your shopping list.
+                </p>
+              )}
             </div>
           </div>
+
+          {/* Error Display */}
+          {error && (
+            <div className="mb-6">
+              <div className="bg-danger/10 rounded-xl p-4 border-2 border-danger/30">
+                <p className="text-danger font-semibold text-sm mb-2">❌ Cannot Start Cooking</p>
+                <p className="text-charcoal/70 text-xs">{error}</p>
+              </div>
+            </div>
+          )}
+
+          {/* Cooking Blockers Display */}
+          {!canStartCooking() && !error && (
+            <div className="mb-6">
+              <div className="bg-warning/10 rounded-xl p-4 border-2 border-warning/30">
+                <p className="text-warning font-semibold text-sm mb-2">⚠️ Cannot Start Cooking</p>
+                <p className="text-charcoal/70 text-xs">
+                  {getCookingBlockers().join('. ')}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer Buttons */}
@@ -237,6 +336,7 @@ export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm }) 
               variant="outline" 
               className="flex-1" 
               onClick={onClose}
+              disabled={loading}
             >
               Close
             </CuteButton>
@@ -244,9 +344,9 @@ export default function CookRecipeModal({ isOpen, onClose, recipe, onConfirm }) 
               variant="primary" 
               className="flex-1" 
               onClick={handleCook} 
-              disabled={loading}
+              disabled={loading || !canStartCooking()}
             >
-              {loading ? 'Cooking...' : '🎉 Start Cooking'}
+              {loading ? 'Starting...' : '🎉 Start Cooking'}
             </CuteButton>
           </div>
         </div>

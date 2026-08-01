@@ -6,12 +6,14 @@ import RecipeCard from '../components/RecipeCard';
 import CookRecipeModal from '../components/CookRecipeModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
+import { useRefresh } from '../context/RefreshContext';
 
 export default function Recipes() {
   const [recommendations, setRecommendations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cookRecipe, setCookRecipe] = useState(null);
   const navigate = useNavigate();
+  const { refreshAll } = useRefresh();
 
   useEffect(() => {
     API.get('/recipes/recommendations')
@@ -24,9 +26,19 @@ export default function Recipes() {
     try {
       const res = await API.post(`/recipes/${recipe._id}/cooked`);
       toast.success(res.data.message);
+      return res;
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Failed to cook recipe');
+      throw e;
     }
+  };
+
+  const handleCookingComplete = () => {
+    // Refresh all data to reflect updated inventory and shopping list
+    refreshAll();
+    // Refresh recommendations to reflect updated inventory
+    API.get('/recipes/recommendations')
+      .then((res) => setRecommendations(res.data.recommendations))
+      .catch(() => toast.error('Failed to refresh recipes'));
   };
 
   const handleAddToPlanner = (recipe) => {
@@ -65,6 +77,7 @@ export default function Recipes() {
         onClose={() => setCookRecipe(null)}
         recipe={cookRecipe}
         onConfirm={handleCook}
+        onCookingComplete={handleCookingComplete}
       />
     </div>
   );

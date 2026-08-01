@@ -1,4 +1,4 @@
-const { normalizeIngredientName } = require('./unitConversion');
+const { normalizeIngredientName, normalizeUnit, canConvert, convertToBase, getGramsPerTablespoon, convertIngredientToGrams } = require('./unitConversion');
 
 const MOOD_KEYWORDS = {
   Happy: ['colorful', 'fun', 'smoothie', 'fruit', 'salad'],
@@ -24,6 +24,56 @@ function ingredientMatchesInventory(ingredientName, inventoryItems) {
     const itemName = normalizeIngredientName(item.name);
     return itemName === normalized || itemName.includes(normalized) || normalized.includes(itemName);
   });
+}
+
+function checkIngredientAvailability(ingredient, inventoryItem) {
+  if (!inventoryItem) {
+    return { available: false, reason: 'missing' };
+  }
+
+  const ingName = normalizeIngredientName(ingredient.name);
+  const invName = normalizeIngredientName(inventoryItem.name);
+  
+  if (ingName !== invName && !invName.includes(ingName) && !ingName.includes(invName)) {
+    return { available: false, reason: 'name_mismatch' };
+  }
+
+  if (!canConvert(ingredient.unit, inventoryItem.unit, ingredient.name)) {
+    return { 
+      available: false, 
+      reason: 'unit_mismatch',
+      message: `Unit mismatch: inventory is stored as ${inventoryItem.unit}, but recipe requires ${ingredient.unit}`
+    };
+  }
+
+  // Convert both to grams for comparison if needed
+  let invQuantity, reqQuantity;
+  
+  try {
+    invQuantity = convertIngredientToGrams(inventoryItem.quantity, inventoryItem.unit, ingredient.name);
+    reqQuantity = convertIngredientToGrams(ingredient.quantity, ingredient.unit, ingredient.name);
+  } catch (e) {
+    // If ingredient-specific conversion fails, fall back to standard conversion
+    const invBase = convertToBase(inventoryItem.quantity, inventoryItem.unit);
+    const reqBase = convertToBase(ingredient.quantity, ingredient.unit);
+    invQuantity = invBase.quantity / 1000; // Convert to grams
+    reqQuantity = reqBase.quantity / 1000;
+  }
+
+  if (invQuantity < reqQuantity) {
+    return { 
+      available: false, 
+      reason: 'insufficient',
+      message: `Insufficient ${ingredient.name}: you have ${inventoryItem.quantity} ${inventoryItem.unit}, but recipe requires ${ingredient.quantity} ${ingredient.unit}`
+    };
+  }
+
+  return { 
+    available: true, 
+    item: inventoryItem,
+    remainingQuantity: invQuantity - reqQuantity,
+    remainingUnit: 'g'
+  };
 }
 
 function hasAllergyConflict(recipe, userAllergies) {
@@ -134,5 +184,6 @@ module.exports = {
   scoreRecipe,
   ingredientMatchesInventory,
   hasAllergyConflict,
+  checkIngredientAvailability,
   MOOD_KEYWORDS,
 };

@@ -10,6 +10,7 @@ import ChartCard from '../components/ChartCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CuteButton from '../components/CuteButton';
 import CookRecipeModal from '../components/CookRecipeModal';
+import { useRefresh } from '../context/RefreshContext';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
 const COLORS = ['#8DD9C4', '#FF6B6B', '#FFE082'];
@@ -18,6 +19,7 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [cookRecipe, setCookRecipe] = useState(null);
+  const { refreshAll } = useRefresh();
 
   const fetchDashboard = async () => {
     try {
@@ -36,10 +38,17 @@ export default function Dashboard() {
     try {
       const res = await API.post(`/recipes/${recipe._id}/cooked`);
       toast.success(res.data.message);
+      refreshAll();
       fetchDashboard();
+      return res;
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Failed to cook recipe');
+      throw e;
     }
+  };
+
+  const handleCookingComplete = () => {
+    refreshAll();
+    fetchDashboard();
   };
 
   if (loading) return <LoadingSpinner fullScreen />;
@@ -157,6 +166,7 @@ export default function Dashboard() {
         onClose={() => setCookRecipe(null)}
         recipe={cookRecipe}
         onConfirm={handleCook}
+        onCookingComplete={handleCookingComplete}
       />
     </div>
   );

@@ -9,6 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CuteButton from '../components/CuteButton';
+import { useRefresh } from '../context/RefreshContext';
 
 export default function Inventory() {
   const [items, setItems] = useState([]);
@@ -20,6 +21,7 @@ export default function Inventory() {
   const [editItem, setEditItem] = useState(null);
   const [consumeItem, setConsumeItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
+  const { refreshKey } = useRefresh();
 
   const fetchItems = async () => {
     try {
@@ -36,7 +38,7 @@ export default function Inventory() {
     }
   };
 
-  useEffect(() => { fetchItems(); }, [search, category, statusFilter]);
+  useEffect(() => { fetchItems(); }, [search, category, statusFilter, refreshKey]);
 
   const handleSave = async (data) => {
     try {
