@@ -7,14 +7,12 @@ import RecipeCard from '../components/RecipeCard';
 import CookRecipeModal from '../components/CookRecipeModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CuteButton from '../components/CuteButton';
-import { useRefresh } from '../context/RefreshContext';
 
 export default function Mood() {
   const [selectedMood, setSelectedMood] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [cookRecipe, setCookRecipe] = useState(null);
-  const { refreshAll } = useRefresh();
 
   const fetchRecommendations = async (mood) => {
     setSelectedMood(mood);
@@ -34,15 +32,9 @@ export default function Mood() {
     try {
       const res = await API.post(`/recipes/${recipe._id}/cooked`);
       toast.success(res.data.message);
-      refreshAll();
-      return res;
     } catch (e) {
-      throw e;
+      toast.error(e.response?.data?.message || 'Failed to cook recipe');
     }
-  };
-
-  const handleCookingComplete = () => {
-    refreshAll();
   };
 
   return (
@@ -83,7 +75,6 @@ export default function Mood() {
         onClose={() => setCookRecipe(null)}
         recipe={cookRecipe}
         onConfirm={handleCook}
-        onCookingComplete={handleCookingComplete}
       />
     </div>
   );

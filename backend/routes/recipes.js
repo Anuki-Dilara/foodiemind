@@ -6,9 +6,8 @@ const CookedRecipe = require('../models/CookedRecipe');
 const ShoppingListItem = require('../models/ShoppingListItem');
 const ConsumptionRecord = require('../models/ConsumptionRecord');
 const { auth } = require('../middleware/auth');
-const { recommendRecipes, ingredientMatchesInventory, checkIngredientAvailability } = require('../utils/recipeEngine');
-const { deductQuantity, convertToBase, normalizeUnit, normalizeIngredientName, convertIngredientToGrams, convertGramsToUnit } = require('../utils/unitConversion');
-const { deductQuantity, convertToBase, canConvert, normalizeUnit, normalizeIngredientName } = require('../utils/unitConversion');
+const { recommendRecipes, ingredientMatchesInventory } = require('../utils/recipeEngine');
+const { deductQuantity, convertToBase } = require('../utils/unitConversion');
 
 const router = express.Router();
 
@@ -73,107 +72,56 @@ router.post('/:id/cooked', async (req, res) => {
     if (!recipe) return res.status(404).json({ message: 'Recipe not found.' });
 
     const inventory = await FoodItem.find({ userId: req.userId });
-    
-    // Validation phase: check all ingredients before making any changes
-    const validationErrors = [];
-    const deductionPlan = [];
+    const ingredientsUsed = [];
+    const addedToShoppingList = [];
 
     for (const ing of recipe.ingredients) {
       const invItem = inventory.find((item) => ingredientMatchesInventory(ing.name, [item]));
-      
-      // Use the improved availability check
-      const availability = checkIngredientAvailability(ing, invItem);
-      
-      if (!availability.available) {
-        if (availability.message) {
-          validationErrors.push(availability.message);
-        } else {
-          validationErrors.push(`${ing.name} is missing from your inventory`);
-        }
-        continue;
-      }
+      if (!invItem) continue;
 
-      // Calculate the deduction result using normalized units and ingredient-specific conversion
-      const result = deductQuantity(invItem.quantity, invItem.unit, ing.quantity, ing.unit, ing.name);
-      
-      deductionPlan.push({
-        ingredient: ing,
-        inventoryItem: invItem,
-        result: result
-      });
-    }
-
-    if (validationErrors.length > 0) {
-      return res.status(400).json({
-        message: 'Cannot start cooking: ingredient validation failed',
-        errors: validationErrors
-      });
-    }
-
-    // Execution phase: all validations passed, now deduct quantities
-    const ingredientsUsed = [];
-    const addedToShoppingList = [];
-    const updatedInventory = [];
-
-    for (const plan of deductionPlan) {
-      const { ingredient, inventoryItem, result } = plan;
-      
-      ingredientsUsed.push({ name: ingredient.name, quantity: ingredient.quantity, unit: ingredient.unit });
-
-      let consumedBase;
       try {
-        // Try ingredient-specific conversion first
-        const consumedGrams = convertIngredientToGrams(ingredient.quantity, ingredient.unit, ingredient.name);
-        consumedBase = { quantity: consumedGrams * 1000, baseUnit: 'mg' }; // Convert to mg
-      } catch (e) {
-        // Fall back to standard conversion
-        consumedBase = convertToBase(ingredient.quantity, ingredient.unit);
-      }
-      
-      const pricePerBase = inventoryItem.baseQuantity > 0 ? inventoryItem.price / inventoryItem.baseQuantity : 0;
+        const result = deductQuantity(invItem.quantity, invItem.unit, ing.quantity, ing.unit);
+        ingredientsUsed.push({ name: ing.name, quantity: ing.quantity, unit: ing.unit });
 
-      await ConsumptionRecord.create({
-        userId: req.userId,
-        foodId: inventoryItem._id,
-        foodName: inventoryItem.name,
-        consumedQuantity: ingredient.quantity,
-        consumedUnit: ingredient.unit,
-        priceValue: Math.round(pricePerBase * consumedBase.quantity * 100) / 100,
-      });
+        const consumedBase = convertToBase(ing.quantity, ing.unit);
+        const pricePerBase = invItem.baseQuantity > 0 ? invItem.price / invItem.baseQuantity : 0;
 
-      if (result.isEmpty) {
-        await FoodItem.findByIdAndDelete(inventoryItem._id);
-
-        const existing = await ShoppingListItem.findOne({
+        await ConsumptionRecord.create({
           userId: req.userId,
-          name: { $regex: new RegExp(`^${inventoryItem.name}$`, 'i') },
-          status: 'Pending',
+          foodId: invItem._id,
+          foodName: invItem.name,
+          consumedQuantity: ing.quantity,
+          consumedUnit: ing.unit,
+          priceValue: Math.round(pricePerBase * consumedBase.quantity * 100) / 100,
         });
-        if (!existing) {
-          await ShoppingListItem.create({
+
+        if (result.isEmpty) {
+          await FoodItem.findByIdAndDelete(invItem._id);
+          const existing = await ShoppingListItem.findOne({
             userId: req.userId,
-            name: inventoryItem.name,
-            quantity: 1,
-            unit: inventoryItem.unit,
-            source: 'consumed',
-            priority: 'Medium',
+            name: { $regex: new RegExp(`^${invItem.name}$`, 'i') },
+            status: 'Pending',
           });
-          addedToShoppingList.push(inventoryItem.name);
+          if (!existing) {
+            await ShoppingListItem.create({
+              userId: req.userId,
+              name: invItem.name,
+              quantity: 1,
+              unit: invItem.unit,
+              source: 'consumed',
+              priority: 'Medium',
+            });
+            addedToShoppingList.push(invItem.name);
+          }
+        } else {
+          invItem.quantity = result.quantity;
+          invItem.unit = result.unit;
+          invItem.baseQuantity = result.baseQuantity;
+          invItem.baseUnit = result.baseUnit;
+          await invItem.save();
         }
-      } else {
-        // Convert remaining quantity back to the original unit for storage
-        const remainingInOriginalUnit = convertFromBase(
-          result.baseQuantity, 
-          result.baseUnit, 
-          inventoryItem.unit
-        );
-        
-        inventoryItem.quantity = Math.round(remainingInOriginalUnit.quantity * 100) / 100;
-        inventoryItem.unit = inventoryItem.unit; // Keep original unit
-        inventoryItem.baseQuantity = result.baseQuantity;
-        inventoryItem.baseUnit = result.baseUnit;
-        await inventoryItem.save();
-        updatedInventory.push(inventoryItem);
+      } catch (e) {
+        // Skip incompatible units
       }
     }
 
@@ -185,10 +133,9 @@ router.post('/:id/cooked', async (req, res) => {
     });
 
     res.json({
-      message: 'Cooking started. Inventory updated successfully.',
+      message: 'Yay! Recipe cooked and pantry updated.',
       ingredientsUsed,
       addedToShoppingList,
-      updatedInventory
     });
   } catch (error) {
     res.status(500).json({ message: 'Failed to mark recipe as cooked.', error: error.message });

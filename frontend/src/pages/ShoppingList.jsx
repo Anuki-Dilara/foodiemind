@@ -6,7 +6,6 @@ import ShoppingListItemCard from '../components/ShoppingListItem';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CuteButton from '../components/CuteButton';
-import { useRefresh } from '../context/RefreshContext';
 
 export default function ShoppingList() {
   const [items, setItems] = useState([]);
@@ -21,7 +20,6 @@ export default function ShoppingList() {
     quantity: 1, unit: 'pieces', purchaseDate: new Date().toISOString().split('T')[0],
     expiryDate: '', price: '', category: 'Other', storageLocation: 'Pantry',
   });
-  const { shoppingListRefreshKey } = useRefresh();
 
   const fetchItems = async () => {
     try {
@@ -37,7 +35,7 @@ export default function ShoppingList() {
     }
   };
 
-  useEffect(() => { fetchItems(); }, [shoppingListRefreshKey]);
+  useEffect(() => { fetchItems(); }, []);
 
   const handleAdd = async (e) => {
     e.preventDefault();

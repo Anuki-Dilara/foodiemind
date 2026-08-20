@@ -6,7 +6,7 @@ const ShoppingListItem = require('../models/ShoppingListItem');
 const Budget = require('../models/Budget');
 const validate = require('../middleware/validate');
 const { auth } = require('../middleware/auth');
-const { convertToBase, deductQuantity, normalizeUnit } = require('../utils/unitConversion');
+const { convertToBase, deductQuantity } = require('../utils/unitConversion');
 const { getExpiryStatus } = require('../utils/expiryHelper');
 
 const router = express.Router();
@@ -52,8 +52,7 @@ router.post(
   async (req, res) => {
     try {
       const { name, category, quantity, unit, purchaseDate, expiryDate, storageLocation, price, notes } = req.body;
-      const normalizedUnit = normalizeUnit(unit);
-      const base = convertToBase(quantity, normalizedUnit);
+      const base = convertToBase(quantity, unit);
 
       const { status } = getExpiryStatus(expiryDate);
 
@@ -63,7 +62,7 @@ router.post(
         category: category || 'Other',
         quantity,
         baseQuantity: base.quantity,
-        unit: normalizedUnit,
+        unit,
         baseUnit: base.baseUnit,
         purchaseDate: purchaseDate || new Date(),
         expiryDate,
@@ -109,10 +108,9 @@ router.put('/:id', async (req, res) => {
     fields.forEach((f) => { if (req.body[f] !== undefined) item[f] = req.body[f]; });
 
     if (req.body.quantity !== undefined && req.body.unit) {
-      const normalizedUnit = normalizeUnit(req.body.unit);
-      const base = convertToBase(req.body.quantity, normalizedUnit);
+      const base = convertToBase(req.body.quantity, req.body.unit);
       item.quantity = req.body.quantity;
-      item.unit = normalizedUnit;
+      item.unit = req.body.unit;
       item.baseQuantity = base.quantity;
       item.baseUnit = base.baseUnit;
     }
@@ -148,8 +146,7 @@ router.post(
       if (!item) return res.status(404).json({ message: 'Food item not found.' });
 
       const { consumedQuantity, consumedUnit } = req.body;
-      const normalizedConsumedUnit = normalizeUnit(consumedUnit);
-      const result = deductQuantity(item.quantity, item.unit, consumedQuantity, normalizedConsumedUnit);
+      const result = deductQuantity(item.quantity, item.unit, consumedQuantity, consumedUnit);
 
       const pricePerBase = item.baseQuantity > 0 ? item.price / item.baseQuantity : 0;
       const consumedBase = convertToBase(consumedQuantity, consumedUnit);
